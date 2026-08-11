@@ -8,6 +8,7 @@ import {
 } from '../controllers/announcements.controller';
 import { validateBody, validateParams, validateQuery } from '../middleware/validate';
 import { authenticate } from '../middleware/authenticate';
+import { upload } from '../middleware/upload';
 import {
   createAnnouncementSchema,
   updateAnnouncementSchema,
@@ -19,10 +20,17 @@ const router = Router();
 
 router.get('/', validateQuery(announcementsQuerySchema), getAnnouncements);
 router.get('/:id', validateParams(paramsIdSchema), getAnnouncementById);
-router.post('/', authenticate, validateBody(createAnnouncementSchema), createAnnouncement);
+router.post(
+  '/',
+  authenticate,
+  upload.single('image'),
+  validateBody(createAnnouncementSchema),
+  createAnnouncement
+);
 router.patch(
   '/:id',
   authenticate,
+  upload.single('image'),
   validateParams(paramsIdSchema),
   validateBody(updateAnnouncementSchema),
   updateAnnouncement

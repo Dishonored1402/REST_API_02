@@ -1,7 +1,6 @@
 import { OpenAPIRegistry, OpenApiGeneratorV3, extendZodWithOpenApi } from '@asteasolutions/zod-to-openapi';
 import { z } from 'zod';
 import { registerSchema, loginSchema, refreshSchema } from './validators/auth.validator';
-import { createAnnouncementSchema, updateAnnouncementSchema } from './validators/announcements.validator';
 
 extendZodWithOpenApi(z);
 
@@ -15,6 +14,36 @@ const idParamSchema = z.object({
   }),
 });
 
+// POST/PATCH /announcements are documented separately from the Zod
+// validators used at runtime: those use z.coerce for multipart/form-data
+// compatibility, which doesn't map cleanly to an OpenAPI schema. These
+// mirror the same fields for documentation purposes only.
+const announcementFormFields = {
+  title: z.string().min(5).max(50).openapi({ example: 'Продам велосипед' }),
+  description: z
+    .string()
+    .min(10)
+    .openapi({ example: 'Гірський велосипед, 21 швидкість' }),
+  price: z.number().positive().openapi({ example: 8000 }),
+  category: z.enum(['sale', 'service', 'job', 'other']).openapi({ example: 'sale' }),
+  image: z
+    .any()
+    .optional()
+    .openapi({ type: 'string', format: 'binary', description: 'Optional announcement photo' }),
+};
+
+const createAnnouncementFormSchema = z.object(announcementFormFields).openapi('CreateAnnouncementForm');
+
+const updateAnnouncementFormSchema = z
+  .object({
+    title: announcementFormFields.title.optional(),
+    description: announcementFormFields.description.optional(),
+    price: announcementFormFields.price.optional(),
+    category: announcementFormFields.category.optional(),
+    image: announcementFormFields.image,
+  })
+  .openapi('UpdateAnnouncementForm');
+
 registry.registerComponent('securitySchemes', 'bearerAuth', {
   type: 'http',
   scheme: 'bearer',
@@ -27,7 +56,10 @@ registry.registerPath({
   path: '/auth/register',
   summary: 'Register a new user',
   request: { body: { content: { 'application/json': { schema: registerSchema } } } },
-  responses: { 201: { description: 'User created' }, 409: { description: 'Conflict' } },
+  responses: {
+    201: { description: 'User created, returns user + access/refresh tokens' },
+    409: { description: 'Username or email already taken' },
+  },
 });
 
 registry.registerPath({
@@ -74,7 +106,7 @@ registry.registerPath({
       sort: z.enum(['newest', 'oldest']).optional().openapi({ example: 'newest' }),
     }),
   },
-  responses: { 200: { description: 'List of announcements' } },
+  responses: { 200: { description: 'Paginated list of announcements' } },
 });
 
 registry.registerPath({
@@ -91,21 +123,34 @@ registry.registerPath({
   method: 'post',
   path: '/announcements',
   summary: 'Create announcement',
+  description: 'Sent as multipart/form-data so an optional photo can be attached in the "image" field.',
   security: [{ bearerAuth: [] }],
-  request: { body: { content: { 'application/json': { schema: createAnnouncementSchema } } } },
-  responses: { 201: { description: 'Announcement created' } },
+  request: {
+    body: { content: { 'multipart/form-data': { schema: createAnnouncementFormSchema } } },
+  },
+  responses: {
+    201: { description: 'Announcement created' },
+    400: { description: 'Validation error' },
+    401: { description: 'Missing or invalid access token' },
+  },
 });
 
 registry.registerPath({
   method: 'patch',
   path: '/announcements/{id}',
   summary: 'Update announcement',
+  description:
+    'Sent as multipart/form-data. All fields optional but the body cannot be empty; a new "image" replaces the existing photo.',
   security: [{ bearerAuth: [] }],
   request: {
     params: idParamSchema,
-    body: { content: { 'application/json': { schema: updateAnnouncementSchema } } },
+    body: { content: { 'multipart/form-data': { schema: updateAnnouncementFormSchema } } },
   },
-  responses: { 200: { description: 'Announcement updated' }, 403: { description: 'Forbidden' } },
+  responses: {
+    200: { description: 'Announcement updated' },
+    403: { description: 'Access denied — not the owner of this announcement' },
+    404: { description: 'Not found' },
+  },
 });
 
 registry.registerPath({
@@ -116,7 +161,11 @@ registry.registerPath({
   request: {
     params: idParamSchema,
   },
-  responses: { 204: { description: 'Announcement deleted' }, 403: { description: 'Forbidden' } },
+  responses: {
+    204: { description: 'Announcement deleted' },
+    403: { description: 'Access denied — not the owner of this announcement' },
+    404: { description: 'Not found' },
+  },
 });
 
 export const getOpenApiDocumentation = () => {
